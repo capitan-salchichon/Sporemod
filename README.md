@@ -135,3 +135,20 @@ compila el mod, ejecuta las pruebas unitarias con MSVC y publica la DLL como pre
 La DLL enlaza estáticamente `SporeModAPIBase.lib` y `detours.lib`, e importa de `SporeModAPI.dll` solo:
 `cGameNounManager_addresses::Get`, `IMessageManager_addresses::Get`, `baseAddress`, `AddPostInitFunction` y `AddDisposeFunction`.
 En el juego se usa el `SporeModAPI.dll` de tu launcher, no el construido por la CI.
+
+## Primera prueba real en Spore (hook sobre `cCreatureCitizen::Update`)
+
+Resultado del log de una partida directa a Tribal (`levels -unlock`):
+
+| Observación | Valor |
+|---|---|
+| Hook | `DetourAttach OK on cCreatureCitizen::Update`, `disabledByFault=0` |
+| Módulo | base `0x00D20000` (reubicado), `Update` en `base + 0x824A30` = VA `0xC24A30`, el segundo valor de la tabla de ModAPI (Steam, marzo de 2017) |
+| Primeros bytes de `Update` | `83 EC 1C 56 8B F1 80 BE 35 01 00 00 00 0F 84 …` = `sub esp,1Ch; push esi; mov esi,ecx; cmp byte ptr [esi+135h],0; jz …`, coherente con la guarda `if (!mField135)` del decomp |
+| Identificación | `CHIEF_DETECTED` con `creature == rawLeader == citizenLeader`, `matchRaw=1 matchCitizen=1`, `rawVsCitizenMismatch=0` |
+| Proporción | `chiefCalls=637` frente a `otherCreatures=1274` (el cacique se actualiza una vez por frame; los demás ciudadanos, el doble en total) |
+| Entrada directa a Tribal | `MODE_ENTER id=0x01654C02`; la tribu y el líder aparecen unos 22 s después (`TRIBE appeared`, `LEADER appeared`) |
+
+Siguiente paso: localizar `ForwardWalkTree` en este ejecutable. Desde esta versión el mod vuelca los primeros
+`dump_update_bytes` (1024 por defecto) de `Update` al log (`UPDATE_DUMP`, solo lectura) y busca entre sus llamadas una
+función "reenviadora" (`THUNK_CANDIDATE`).

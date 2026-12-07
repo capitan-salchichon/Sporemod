@@ -52,6 +52,7 @@ namespace
 		uint32_t thunkVA = 0;                 // VA of ForwardWalkTree in the TARGET exe, image base 0x400000 (as shown by Ghidra/IDA)
 		std::vector<uint8_t> expectedBytes;   // first bytes of the thunk, supplied by the user after checking the exe
 		uint32_t probeBytes = 32;             // bytes dumped to the log for manual verification (0..64)
+		uint32_t dumpUpdateBytes = 1024;      // read-only dump of cCreatureCitizen::Update to the log (0 = off, max 2048)
 		uint32_t statsIntervalMs = 10000;
 		uint32_t maxEventLines = 200;
 		std::string iniPath;
@@ -140,6 +141,8 @@ namespace
 		gCfg.maxEventLines = (uint32_t)GetPrivateProfileIntA("Observer", "max_event_lines", 200, gCfg.iniPath.c_str());
 		gCfg.probeBytes = (uint32_t)GetPrivateProfileIntA("Observer", "probe_bytes", 32, gCfg.iniPath.c_str());
 		if (gCfg.probeBytes > 64) gCfg.probeBytes = 64;
+		gCfg.dumpUpdateBytes = (uint32_t)GetPrivateProfileIntA("Observer", "dump_update_bytes", 1024, gCfg.iniPath.c_str());
+		if (gCfg.dumpUpdateBytes > 2048) gCfg.dumpUpdateBytes = 2048;
 
 		gCfg.hookTargetText = ReadIniString("hook_target", "update");
 		std::string t = gCfg.hookTargetText;
@@ -369,6 +372,39 @@ public:
 // -------------------------------------------------------------------------------------------------
 namespace
 {
+	// Read-only: logs the first bytes of cCreatureCitizen::Update and looks, among the call instructions found in them,
+	// for a "forwarder" (run of `push [esp+x]` then call/jmp) that could be ForwardWalkTree. Nothing is executed or written.
+	void DumpUpdateAndScan(uintptr_t addr, const ImageInfo& img)
+	{
+		const size_t len = gCfg.dumpUpdateBytes;
+		if (len == 0) return;
+		if (!IsReadableExecutable((const void*)addr, len)) { Log("UPDATE_DUMP skipped: %u bytes are not readable at that address", (unsigned)len); return; }
+		const uint8_t* p = (const uint8_t*)addr;
+		Log("UPDATE_DUMP: %u bytes of cCreatureCitizen::Update (read-only)", (unsigned)len);
+		for (size_t off = 0; off < len; off += 64) {
+			const size_t n = (len - off) < 64 ? (len - off) : 64;
+			Log("UPDATE_DUMP +0x%03X: %s", (unsigned)off, tco::BytesToHex(p + off, n).c_str());
+		}
+		unsigned candidates = 0;
+		for (size_t i = 0; i + 5 <= len && candidates < 8; ++i) {
+			if (p[i] != 0xE8) continue;
+			int32_t rel;
+			std::memcpy(&rel, p + i + 1, 4);
+			const uintptr_t target = addr + i + 5 + (intptr_t)rel;
+			if (target < img.base || target + 64 > img.base + img.size) continue;
+			if (!IsReadableExecutable((const void*)target, 64)) continue;
+			tco::ForwarderInfo fi;
+			if (!tco::ParseForwarder((const uint8_t*)target, 64, 6, fi)) continue;
+			const uintptr_t callee = target + fi.callOffset + 5 + (intptr_t)fi.rel;
+			Log("THUNK_CANDIDATE: call at Update+0x%03X -> %s (module+0x%X, VA@0x400000 = 0x%08X): %u x push [esp+..], then %s -> %s (module+0x%X, VA@0x400000 = 0x%08X) | first 48 bytes: %s",
+				(unsigned)i, tco::FormatPtr(target).c_str(), (unsigned)(target - img.base), (unsigned)(target - img.base + kPreferredImageBase),
+				(unsigned)fi.pushes, fi.isCall ? "call" : "jmp", tco::FormatPtr(callee).c_str(), (unsigned)(callee - img.base),
+				(unsigned)(callee - img.base + kPreferredImageBase), tco::BytesToHex((const uint8_t*)target, 48).c_str());
+			++candidates;
+		}
+		Log("THUNK_SCAN: %u candidate(s) found", candidates);
+	}
+
 	void AttachUpdateTarget(const ImageInfo& img)
 	{
 		const uintptr_t addr = GetAddress(Simulator::cCreatureCitizen, Update);
@@ -378,6 +414,7 @@ namespace
 		if (!(addr >= img.base && addr + probeLen <= img.base + img.size)) { Log("ABORT: that address is outside the main module image. No detour installed."); return; }
 		if (!IsReadableExecutable((const void*)addr, probeLen)) { Log("ABORT: that address is not readable executable memory. No detour installed."); return; }
 		Log("first bytes of cCreatureCitizen::Update (for the record): %s", tco::BytesToHex((const uint8_t*)addr, 16).c_str());
+		DumpUpdateAndScan(addr, img);
 
 		const LONG rc = CitizenUpdate_detour::attach((UINT)addr);
 		if (rc != NO_ERROR) { Log("DetourAttach FAILED (error %ld). No detour installed.", (long)rc); return; }

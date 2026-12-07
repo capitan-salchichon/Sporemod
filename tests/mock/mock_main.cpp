@@ -4,6 +4,7 @@
 #include "ChiefObserver.transformed.cpp"   // the real ChiefObserver.cpp with only include/DETOUR lines adapted
 
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <tuple>
 
@@ -125,6 +126,19 @@ int main(int argc, char** argv)
 		static std::vector<Rec> origCalls;
 		struct Orig { static void Fn(Simulator::cCreatureCitizen* self, int dt) { origCalls.push_back({ self, dt }); } };
 		UDet::test_original = Orig::Fn;
+		// Fake machine code for cCreatureCitizen::Update (offset 0x1000): a call to a real-looking forwarder (0x1200),
+		// a call to something that is NOT a forwarder (0x1300) and a call that leaves the image.
+		{
+			uint8_t* im = Win().image;
+			auto PutCall = [&](uint32_t at, uint32_t target) { im[at] = 0xE8; int32_t rel = (int32_t)(target - (at + 5)); std::memcpy(im + at + 1, &rel, 4); };
+			PutCall(0x1040, 0x1200);
+			PutCall(0x1080, 0x1300);
+			PutCall(0x10C0, 0x7FFF00);                          // outside the 0x4000-byte fake image
+			for (int i = 0; i < 9; ++i) { im[0x1200 + i * 4] = 0xFF; im[0x1201 + i * 4] = 0x74; im[0x1202 + i * 4] = 0x24; im[0x1203 + i * 4] = 0x24; }
+			PutCall(0x1200 + 36, 0x1400);
+			im[0x1200 + 41] = 0x83; im[0x1200 + 42] = 0xC4; im[0x1200 + 43] = 0x24; im[0x1200 + 44] = 0xC3;
+			for (int i = 0; i < 16; ++i) im[0x1300 + i] = (uint8_t)(0x55 + i);   // ordinary code-like bytes
+		}
 		ChiefObserver::Attach(nullptr);
 		ChiefObserver::Initialize();
 		std::string log = ReadFile(kLog);
@@ -133,6 +147,12 @@ int main(int argc, char** argv)
 		EXPECT(Det::attached_address == 0, "the ForwardWalkTree thunk is NOT hooked");
 		EXPECT(Count(log, "DetourAttach OK on cCreatureCitizen::Update") == 1, "attach logged");
 		EXPECT(Count(log, "first bytes of cCreatureCitizen::Update") == 1, "bytes recorded in the log");
+		EXPECT(Count(log, "UPDATE_DUMP: 1024 bytes") == 1 && Count(log, "UPDATE_DUMP +0x") == 16, "Update dump written (16 lines of 64 bytes)");
+		EXPECT(Count(log, "THUNK_CANDIDATE") == 1, "exactly one forwarder candidate (the fake non-forwarder and the out-of-image call are ignored)");
+		EXPECT(Count(log, "call at Update+0x040") == 1 && Count(log, "9 x push [esp+..], then call") == 1, "candidate reports its call site and shape");
+		EXPECT(Count(log, "module+0x1200, VA@0x400000 = 0x00401200") == 1, "candidate address reported in the 0x400000 convention");
+		EXPECT(Count(log, "module+0x1400, VA@0x400000 = 0x00401400") == 1, "forwarded-to function reported too");
+		EXPECT(Count(log, "THUNK_SCAN: 1 candidate(s) found") == 1, "scan summary");
 
 		Simulator::cGameNounManager* mgr = Simulator::cGameNounManager::Get();
 		Simulator::cTribe tribe;

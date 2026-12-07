@@ -126,6 +126,33 @@ static void TestTrackerAndStats()
     CHECK(s.windowCalls == 0 && s.windowChiefCalls == 0 && s.calls == 5);
 }
 
+
+static void TestForwarder()
+{
+    // 9 x push [esp+0x24], call rel32 (+0x100), add esp,0x24 ; ret
+    std::vector<uint8_t> b;
+    for (int i = 0; i < 9; ++i) { b.push_back(0xFF); b.push_back(0x74); b.push_back(0x24); b.push_back(0x24); }
+    b.push_back(0xE8); b.push_back(0x00); b.push_back(0x01); b.push_back(0x00); b.push_back(0x00);
+    b.push_back(0x83); b.push_back(0xC4); b.push_back(0x24); b.push_back(0xC3);
+    ForwarderInfo fi;
+    CHECK(CountPushEspDisp8(b.data(), b.size()) == 9);
+    CHECK(ParseForwarder(b.data(), b.size(), 6, fi));
+    CHECK(fi.pushes == 9 && fi.callOffset == 36 && fi.isCall && fi.rel == 0x100);
+    CHECK(!ParseForwarder(b.data(), b.size(), 10, fi));            // fewer pushes than required
+    // jmp variant
+    std::vector<uint8_t> j = b; j[36] = 0xE9;
+    CHECK(ParseForwarder(j.data(), j.size(), 6, fi) && !fi.isCall);
+    // negative relative offset
+    std::vector<uint8_t> n = b; n[37] = 0x00; n[38] = 0xFF; n[39] = 0xFF; n[40] = 0xFF;
+    CHECK(ParseForwarder(n.data(), n.size(), 6, fi) && fi.rel == (int32_t)0xFFFFFF00);
+    // not a forwarder: pushes without a call, an ordinary prologue, and a truncated buffer
+    std::vector<uint8_t> x = b; x[36] = 0x90;
+    CHECK(!ParseForwarder(x.data(), x.size(), 6, fi));
+    const uint8_t prologue[] = { 0x83, 0xEC, 0x1C, 0x56, 0x8B, 0xF1, 0x80, 0xBE, 0x35, 0x01, 0x00, 0x00, 0x00, 0x0F, 0x84, 0x5E };
+    CHECK(CountPushEspDisp8(prologue, sizeof(prologue)) == 0 && !ParseForwarder(prologue, sizeof(prologue), 6, fi));
+    CHECK(!ParseForwarder(b.data(), 38, 6, fi));                   // call opcode present but rel32 cut off
+}
+
 int main()
 {
     TestParseAddress();
@@ -134,6 +161,7 @@ int main()
     TestBudgetAndGate();
     TestClassify();
     TestTrackerAndStats();
+    TestForwarder();
     std::printf("%d checks, %d failed\n", g_total, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

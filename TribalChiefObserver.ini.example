@@ -9,6 +9,10 @@
 ;   none             - install nothing (probe mode, only logs)
 hook_target=update
 
+; Read-only dump of the first N bytes of cCreatureCitizen::Update to the log (0 = off, max 2048), plus an automatic
+; search for the ForwardWalkTree forwarder among the calls found there. Harmless; used to locate addresses.
+dump_update_bytes=1024
+
 ; ---- only used when hook_target=thunk ----
 ; Address of ForwardWalkTree in YOUR executable, as the virtual address of the image linked at 0x400000
 ; (the address Ghidra / IDA show). The decompilation address 0x00D995F0 belongs to another build of SporeApp.exe

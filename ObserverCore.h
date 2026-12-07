@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -138,6 +139,43 @@ inline VerifyResult VerifyBytes(const uint8_t* mem, size_t memLen, const std::ve
     for (size_t i = 0; i < expected.size(); ++i)
         if (mem[i] != expected[i]) return VerifyResult::Mismatch;
     return VerifyResult::Ok;
+}
+
+
+// ---------------------------------------------------------------------------
+// x86 helpers: locating a "forwarder" (thunk) called from a known function
+// ---------------------------------------------------------------------------
+//
+// A cdecl function that only re-pushes its own stack arguments and calls another function is compiled as a run of
+// `push dword ptr [esp+disp8]` (FF 74 24 xx), one per 4-byte argument slot, followed by `call rel32`.
+// These helpers recognize that shape from raw bytes; they never execute or dereference anything else.
+
+inline size_t CountPushEspDisp8(const uint8_t* b, size_t len)
+{
+    size_t n = 0, i = 0;
+    while (i + 4 <= len && b[i] == 0xFF && b[i + 1] == 0x74 && b[i + 2] == 0x24) { ++n; i += 4; }
+    return n;
+}
+
+struct ForwarderInfo {
+    size_t pushes = 0;
+    size_t callOffset = 0;   // offset of the E8/E9 opcode from the start of the forwarder
+    bool isCall = false;     // E8 (call) or E9 (jmp)
+    int32_t rel = 0;         // rel32 of that call/jmp
+};
+
+inline bool ParseForwarder(const uint8_t* b, size_t len, size_t minPushes, ForwarderInfo& out)
+{
+    const size_t n = CountPushEspDisp8(b, len);
+    if (n < minPushes) return false;
+    const size_t at = n * 4;
+    if (at + 5 > len) return false;
+    if (b[at] != 0xE8 && b[at] != 0xE9) return false;
+    out.pushes = n;
+    out.callOffset = at;
+    out.isCall = (b[at] == 0xE8);
+    std::memcpy(&out.rel, b + at + 1, 4);
+    return true;
 }
 
 // ---------------------------------------------------------------------------
