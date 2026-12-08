@@ -32,7 +32,7 @@ namespace
 	// ---------------------------------------------------------------------------------------------
 	// Configuration (TribalChiefObserver.ini, next to this DLL)
 	// ---------------------------------------------------------------------------------------------
-	enum class HookTarget { None, Update, Thunk };
+	enum class HookTarget { None, Update, Thunk, ThunkAuto };
 
 	const char* HookTargetName(HookTarget t)
 	{
@@ -40,6 +40,7 @@ namespace
 		case HookTarget::None: return "none";
 		case HookTarget::Update: return "update";
 		case HookTarget::Thunk: return "thunk";
+		case HookTarget::ThunkAuto: return "thunk_auto";
 		}
 		return "?";
 	}
@@ -149,6 +150,7 @@ namespace
 		for (size_t i = 0; i < t.size(); ++i) if (t[i] >= 'A' && t[i] <= 'Z') t[i] = (char)(t[i] - 'A' + 'a');
 		if (t == "update") gCfg.hookTarget = HookTarget::Update;
 		else if (t == "thunk") gCfg.hookTarget = HookTarget::Thunk;
+		else if (t == "thunk_auto") gCfg.hookTarget = HookTarget::ThunkAuto;
 		else gCfg.hookTarget = HookTarget::None;   // "none" or anything unrecognized: install nothing
 
 		uint32_t va = 0;
@@ -422,6 +424,43 @@ namespace
 		Log("DetourAttach OK on cCreatureCitizen::Update: the observer will be active once CommitDetours() succeeds.");
 	}
 
+	// Locates ForwardWalkTree from the call inside cCreatureCitizen::Update (address from ModAPI's table) by matching the
+	// exact instruction sequence around that call (tco::kWalkTreeCallPattern). It attaches only if the pattern is found exactly once
+	// and the target lies in executable memory of the main module. Nothing else is assumed about the callee.
+	void AttachThunkAutoTarget(const ImageInfo& img)
+	{
+		const uintptr_t upd = GetAddress(Simulator::cCreatureCitizen, Update);
+		Log("cCreatureCitizen::Update: address from the ModAPI table = %s (module base %s + 0x%X)",
+			tco::FormatPtr(upd).c_str(), tco::FormatPtr(img.base).c_str(), (unsigned)(upd - img.base));
+		const size_t len = 1024;
+		if (!(upd >= img.base && upd + len <= img.base + img.size) || !IsReadableExecutable((const void*)upd, len)) {
+			Log("ABORT: cannot read %u bytes of cCreatureCitizen::Update. No detour installed.", (unsigned)len);
+			return;
+		}
+		DumpUpdateAndScan(upd, img);
+
+		tco::CallSite cs;
+		const size_t matches = tco::FindWalkTreeCallSites((const uint8_t*)upd, len, cs);
+		if (matches != 1) {
+			Log("ABORT: the ForwardWalkTree call-site pattern was found %u time(s) in cCreatureCitizen::Update (expected exactly 1). "
+				"This executable differs from the one the pattern was written for. No detour installed.", (unsigned)matches);
+			return;
+		}
+		const uintptr_t target = upd + cs.offset + 5 + (intptr_t)cs.rel;
+		Log("WALKTREE_CALLSITE: call at Update+0x%03X -> %s (module+0x%X, VA@0x400000 = 0x%08X)",
+			(unsigned)cs.offset, tco::FormatPtr(target).c_str(), (unsigned)(target - img.base), (unsigned)(target - img.base + kPreferredImageBase));
+		if (!(target >= img.base && target + 64 <= img.base + img.size) || !IsReadableExecutable((const void*)target, 64)) {
+			Log("ABORT: the call target is not readable executable memory of the main module. No detour installed.");
+			return;
+		}
+		Log("bytes at the call target (64): %s", tco::BytesToHex((const uint8_t*)target, 64).c_str());
+
+		const LONG rc = ForwardWalkTree_detour::attach((UINT)target);
+		if (rc != NO_ERROR) { Log("DetourAttach FAILED (error %ld). No detour installed.", (long)rc); return; }
+		gHookAttached = true;
+		Log("DetourAttach OK on ForwardWalkTree (located from the call site in Update): the observer will be active once CommitDetours() succeeds.");
+	}
+
 	void AttachThunkTarget(const ImageInfo& img)
 	{
 		if (gCfg.thunkVA == 0) {
@@ -490,6 +529,7 @@ namespace ChiefObserver
 		}
 
 		if (gCfg.hookTarget == HookTarget::Update) AttachUpdateTarget(img);
+		else if (gCfg.hookTarget == HookTarget::ThunkAuto) AttachThunkAutoTarget(img);
 		else AttachThunkTarget(img);
 	}
 

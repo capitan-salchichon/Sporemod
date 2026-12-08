@@ -119,6 +119,39 @@ int main(int argc, char** argv)
 		EXPECT(Count(ReadFile(kLog), "differs from the main module base") == 1, "inconsistent base rejected");
 		EXPECT(Det::attached_address == 0, "no detour attached");
 	}
+	else if (scenario == "thunkauto" || scenario == "thunkauto_nomatch") {
+		const bool nomatch = scenario == "thunkauto_nomatch";
+		std::printf("scenario %s\n", scenario.c_str());
+		// Real captured bytes of cCreatureCitizen::Update placed at offset 0x1000 of the fake image.
+		std::vector<uint8_t> real;
+		{
+			const char* fx = std::getenv("TCO_FIXTURE");
+			std::ifstream in(fx ? fx : "fixtures/update_steam2017.hex");
+			std::string line, text;
+			while (std::getline(in, line)) if (!line.empty() && line[0] != '#') text += line + "\n";
+			tco::ParseHexBytes(text, real);
+		}
+		EXPECT(real.size() == 1024, "fixture with the real Update bytes loaded");
+		if (!nomatch) {
+			std::memcpy(Win().image + 0x1000, real.data(), real.size());
+			int32_t rel = (int32_t)(0x1500 - (0x1000 + 0x1BB + 5));        // make the call land inside the fake image
+			std::memcpy(Win().image + 0x1000 + 0x1BB + 1, &rel, 4);
+		}
+		WriteIni("hook_target=thunk_auto\n");
+		ChiefObserver::Attach(nullptr);
+		std::string log = ReadFile(kLog);
+		EXPECT(Count(log, "hook_target: thunk_auto") == 1, "thunk_auto selected");
+		if (!nomatch) {
+			EXPECT(Count(log, "WALKTREE_CALLSITE: call at Update+0x1BB") == 1, "call site found at Update+0x1BB");
+			EXPECT(Det::attached_address == baseAddress + 0x1500, "ForwardWalkTree detour attached at the address decoded from the call");
+			EXPECT(CitizenUpdate_detour::attached_address == 0, "the Update detour is NOT attached in this mode");
+			EXPECT(Count(log, "bytes at the call target (64):") == 1, "callee bytes recorded in the log");
+			EXPECT(Count(log, "DetourAttach OK on ForwardWalkTree (located from the call site") == 1, "attach logged");
+		} else {
+			EXPECT(Count(log, "found 0 time(s)") == 1, "no match reported");
+			EXPECT(Det::attached_address == 0 && CitizenUpdate_detour::attached_address == 0, "nothing attached when the pattern does not match");
+		}
+	}
 	else if (scenario == "update") {
 		std::printf("scenario update (default hook target, no .ini at all)\n");
 		typedef CitizenUpdate_detour UDet;

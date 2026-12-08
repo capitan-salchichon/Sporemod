@@ -9,8 +9,8 @@ y no usa `SetAvatar`.
 
 | Elemento | Estado |
 |---|---|
-| Lógica pura (`ObserverCore.h`): parseo, verificación, identificación, límites de log | **Probada**: 51 comprobaciones con `g++` + ASan/UBSan (`tests/run_tests.sh`) |
-| Pegamento (`ChiefObserver.cpp`) | **Simulado en Linux** con sustitutos mínimos de Windows/ModAPI (`tests/run_mock_tests.sh`, 9 escenarios) |
+| Lógica pura (`ObserverCore.h`): parseo, verificación, identificación, límites de log, localización de la llamada | **Probada**: 71 comprobaciones con `g++` + ASan/UBSan (`tests/run_tests.sh`), incluida una con bytes **reales** de `Update` (`tests/fixtures/update_steam2017.hex`) |
+| Pegamento (`ChiefObserver.cpp`) | **Simulado en Linux** con sustitutos mínimos de Windows/ModAPI (`tests/run_mock_tests.sh`, 12 escenarios) |
 | Compilación a objeto con clang (x86, Windows) contra los headers **reales** de ModAPI | **Realizada**: los 3 `.cpp` generan `.o` sin errores ni avisos propios (`tests/clang_compile_check.sh`; ajustes solo en copias temporales, listados en el script) |
 | Compilación y enlazado con **MSVC** (GitHub Actions, `windows-2022`, VS 2022, MSVC 14.44.35207) | **Realizada**: SDK de ModAPI construido, mod compilado y enlazado con 0 errores y sin avisos del compilador en mis archivos; `TribalChiefObserver.dll` x86 de 56 832 bytes (`build/` y release `ci-4` del repositorio) |
 | Pruebas unitarias de `ObserverCore.h` compiladas con MSVC | **51 comprobaciones, 0 fallos** |
@@ -152,3 +152,36 @@ Resultado del log de una partida directa a Tribal (`levels -unlock`):
 Siguiente paso: localizar `ForwardWalkTree` en este ejecutable. Desde esta versión el mod vuelca los primeros
 `dump_update_bytes` (1024 por defecto) de `Update` al log (`UPDATE_DUMP`, solo lectura) y busca entre sus llamadas una
 función "reenviadora" (`THUNK_CANDIDATE`).
+
+## Localización de `ForwardWalkTree` (segunda prueba real)
+
+El volcado de `Update` de un ejecutable real (Steam, marzo de 2017; guardado en `tests/fixtures/update_steam2017.hex`)
+se desensambló con Capstone. La llamada al árbol de comportamiento es:
+
+```
++0x1A4  push edx ; push esi ; push eax ; fmul dword [const]      ; cursor, this, raíz del árbol
++0x1AD  sub esp,0Ch ; fstp qword [esp+4] ; fld dword [esp+34h] ; fstp dword [esp]   ; el double y el float
++0x1BB  call 0xD99550                                            ; VA con la imagen enlazada en 0x400000
++0x1C0  add esp,24h                                              ; 36 bytes de argumentos, cdecl
+```
+
+Los argumentos, de izquierda a derecha, son `float dt`, `double`, `[bt+0]` (raíz), **`esi` = `this`** (4.º), `bt+0x1D0`
+(cursor), `[bt+0x5E8]`, `flags` y el resultado de la actualización de estímulos: exactamente la firma
+`void __cdecl (float, double, void*, void*, void*, void*, void*, void*)` del decomp.
+
+Otras llamadas de `Update` en este ejecutable, emparejadas con el decomp por posición y papel (probable):
+
+| Función (decomp) | Decomp | Este ejecutable |
+|---|---|---|
+| `LookAtUpdate` | 0x00C17DE0 | 0xC17F40 |
+| `UpdateStimuli` | 0x00BC9980 | 0xBC9AF0 |
+| `FirstPending` (órdenes) | 0x00BCA2C0 | 0xBCA430 |
+| `IsBehaving` | 0x00C0E420 | 0xC0E580 |
+| `UpdateLocomotion` | 0x00C14750 | 0xC148B0 |
+| `cCreatureBase::Update` | 0x00C213D0 | 0xC21530 (coincide con la tabla de ModAPI) |
+| **`ForwardWalkTree`** | **0x00D995F0** | **0xD99550** |
+
+Los desplazamientos no son constantes (+0x160, +0x170, −0xA0): no se pueden extrapolar entre regiones.
+
+`hook_target=thunk_auto` aprovecha esto: busca ese patrón exacto de instrucciones en `Update`, exige que aparezca una sola
+vez y calcula el destino del `call`. En cualquier otro ejecutable el patrón no coincide y no se instala nada.

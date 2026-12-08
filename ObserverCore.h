@@ -178,6 +178,50 @@ inline bool ParseForwarder(const uint8_t* b, size_t len, size_t minPushes, Forwa
     return true;
 }
 
+
+// ---------------------------------------------------------------------------
+// Locating the call to ForwardWalkTree inside cCreatureCitizen::Update
+// ---------------------------------------------------------------------------
+//
+// In the Steam (March 2017) executable the call looks like this (decoded from a real dump):
+//     push edx ; push esi ; push eax ; fmul [const]        ; ...cursor, this(4th argument), tree root
+//     sub esp,0Ch ; fstp qword [esp+4] ; fld dword [esp+xx] ; fstp dword [esp]   ; the double and the float
+//     call ForwardWalkTree ; add esp,24h                   ; 36 bytes of cdecl arguments
+//     cmp byte ptr [esi+0B5Eh],0                           ; mbDead check that follows the AI block
+// The pattern below matches exactly that sequence; -1 is a wildcard byte. It is deliberately strict: on any other
+// build of the executable it will simply not match and the mod installs nothing.
+constexpr int kWalkTreeCallPattern[] = {
+    0x52, 0x56, 0x50, 0xD8, 0x0D, -1, -1, -1, -1,
+    0x83, 0xEC, 0x0C, 0xDD, 0x5C, 0x24, 0x04, 0xD9, 0x44, 0x24, -1, 0xD9, 0x1C, 0x24,
+    0xE8, -1, -1, -1, -1,
+    0x83, 0xC4, 0x24, 0x80, 0xBE, 0x5E, 0x0B, 0x00, 0x00, 0x00 };
+constexpr size_t kWalkTreeCallPatternLen = sizeof(kWalkTreeCallPattern) / sizeof(kWalkTreeCallPattern[0]);
+constexpr size_t kWalkTreeCallOpcodeIndex = 23;   // index of the E8 inside the pattern
+
+struct CallSite {
+    size_t offset = 0;   // offset of the E8 opcode from the start of the scanned buffer
+    int32_t rel = 0;     // its rel32
+};
+
+// Returns how many times the pattern occurs in b[0..len); `first` receives the first occurrence.
+inline size_t FindWalkTreeCallSites(const uint8_t* b, size_t len, CallSite& first)
+{
+    size_t count = 0;
+    if (len < kWalkTreeCallPatternLen) return 0;
+    for (size_t i = 0; i + kWalkTreeCallPatternLen <= len; ++i) {
+        bool ok = true;
+        for (size_t k = 0; k < kWalkTreeCallPatternLen && ok; ++k)
+            if (kWalkTreeCallPattern[k] >= 0 && b[i + k] != (uint8_t)kWalkTreeCallPattern[k]) ok = false;
+        if (!ok) continue;
+        if (count == 0) {
+            first.offset = i + kWalkTreeCallOpcodeIndex;
+            std::memcpy(&first.rel, b + first.offset + 1, 4);
+        }
+        ++count;
+    }
+    return count;
+}
+
 // ---------------------------------------------------------------------------
 // Log throttling
 // ---------------------------------------------------------------------------

@@ -153,6 +153,43 @@ static void TestForwarder()
     CHECK(!ParseForwarder(b.data(), 38, 6, fi));                   // call opcode present but rel32 cut off
 }
 
+static bool LoadHexFixture(const char* path, std::vector<uint8_t>& out)
+{
+    FILE* f = std::fopen(path, "r");
+    if (!f) return false;
+    std::string text; char line[4096];
+    while (std::fgets(line, sizeof(line), f)) { if (line[0] != '#') text += line; }
+    std::fclose(f);
+    return ParseHexBytes(text, out);
+}
+
+static void TestWalkTreeCallSite()
+{
+    // REAL bytes of cCreatureCitizen::Update captured from a Steam (March 2017) Spore executable.
+    std::vector<uint8_t> real;
+    CHECK(LoadHexFixture("fixtures/update_steam2017.hex", real));
+    CHECK(real.size() == 1024);
+    CallSite cs;
+    CHECK(FindWalkTreeCallSites(real.data(), real.size(), cs) == 1);
+    CHECK(cs.offset == 0x1BB);
+    CHECK(cs.rel == 0x00174960);
+    const uint32_t kUpdateVA = 0x00C24A30;                          // Update in the image linked at 0x400000
+    CHECK(kUpdateVA + cs.offset + 5 + (uint32_t)cs.rel == 0x00D99550u);   // ForwardWalkTree call target
+    // Mutating any fixed byte of the pattern must break the match; wildcard bytes must not.
+    std::vector<uint8_t> m = real;
+    m[0x1A4 + 1] = 0x57;                                            // push esi -> push edi (this is no longer the 4th argument)
+    CHECK(FindWalkTreeCallSites(m.data(), m.size(), cs) == 0);
+    m = real; m[0x1A4 + 19] = 0x40;                                 // wildcard: the stack displacement of the float
+    CHECK(FindWalkTreeCallSites(m.data(), m.size(), cs) == 1);
+    m = real; m[0x1C0 + 2] = 0x20;                                  // add esp,24h -> add esp,20h
+    CHECK(FindWalkTreeCallSites(m.data(), m.size(), cs) == 0);
+    // Two copies of the pattern are reported as ambiguous.
+    std::vector<uint8_t> dup(real.begin() + 0x1A4, real.begin() + 0x1A4 + kWalkTreeCallPatternLen);
+    std::vector<uint8_t> two = dup; two.insert(two.end(), dup.begin(), dup.end());
+    CHECK(FindWalkTreeCallSites(two.data(), two.size(), cs) == 2);
+    CHECK(FindWalkTreeCallSites(real.data(), 20, cs) == 0);         // buffer too short
+}
+
 int main()
 {
     TestParseAddress();
@@ -162,6 +199,7 @@ int main()
     TestClassify();
     TestTrackerAndStats();
     TestForwarder();
+    TestWalkTreeCallSite();
     std::printf("%d checks, %d failed\n", g_total, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

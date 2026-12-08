@@ -6,6 +6,8 @@
 ; What to hook:
 ;   update (default) - cCreatureCitizen::Update, address provided by ModAPI (no configuration needed)
 ;   thunk            - ForwardWalkTree; needs thunk_address + expected_bytes below, otherwise nothing is installed
+;   thunk_auto       - ForwardWalkTree, located from the call inside cCreatureCitizen::Update by an exact instruction
+;                      pattern (verified against real Steam-2017 bytes). Installs nothing if the pattern does not match.
 ;   none             - install nothing (probe mode, only logs)
 hook_target=update
 
