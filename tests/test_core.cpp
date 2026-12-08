@@ -169,6 +169,7 @@ static void TestWalkTreeCallSite()
     std::vector<uint8_t> real;
     CHECK(LoadHexFixture("fixtures/update_steam2017.hex", real));
     CHECK(real.size() == 1024);
+    if (real.size() != 1024) return;                                // fixture missing: fail cleanly instead of reading out of bounds
     CallSite cs;
     CHECK(FindWalkTreeCallSites(real.data(), real.size(), cs) == 1);
     CHECK(cs.offset == 0x1BB);

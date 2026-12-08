@@ -20,8 +20,10 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: |
-          cl /nologo /EHsc /W4 /std:c++14 tests\test_core.cpp /Fe:test_core.exe 2>&1 | Tee-Object -FilePath unit-tests.log
-          .\test_core.exe 2>&1 | Tee-Object -FilePath unit-tests.log -Append
+          Push-Location tests
+          cl /nologo /EHsc /W4 /std:c++14 /D_CRT_SECURE_NO_WARNINGS test_core.cpp /Fe:test_core.exe 2>&1 | Tee-Object -FilePath ..\unit-tests.log
+          .\test_core.exe 2>&1 | Tee-Object -FilePath ..\unit-tests.log -Append
+          Pop-Location
 
       - name: Clone Spore ModAPI SDK
         shell: pwsh
