@@ -29,9 +29,10 @@ static int Count(const std::string& hay, const std::string& needle)
 // What the "original ForwardWalkTree" received.
 typedef std::tuple<float, double, void*, void*, void*, void*, void*, void*> CallArgs;
 static std::vector<CallArgs> g_originalCalls;
-static void MockOriginal(float f, double d, void* a, void* b, void* c, void* e, void* g, void* h)
+static int MockOriginal(float f, double d, void* a, void* b, void* c, void* e, void* g, void* h)
 {
 	g_originalCalls.push_back(CallArgs(f, d, a, b, c, e, g, h));
+	return 0x1000 + (int)g_originalCalls.size();   // distinct value per call: the detour must hand it back unchanged
 }
 
 static const std::string kDir = "/tmp/mock_mod/";
@@ -50,9 +51,12 @@ static void FillFakeThunk()
 static std::string FakeThunkHex(int n) { return tco::BytesToHex(Win().image + 0x1000, (size_t)n); }
 
 typedef ForwardWalkTree_detour Det;
+static int g_returnMismatches = 0;
 static void CallHook(void* creature, float f = 1.5f, double t = 2.5)
 {
-	Det::detoured_function(f, t, (void*)0x11, creature, (void*)0x33, (void*)0x44, (void*)0x55, (void*)0x66);
+	const int expected = 0x1000 + (int)g_originalCalls.size() + 1;
+	const int got = Det::detoured_function(f, t, (void*)0x11, creature, (void*)0x33, (void*)0x44, (void*)0x55, (void*)0x66);
+	if (got != expected) ++g_returnMismatches;
 }
 
 int main(int argc, char** argv)
@@ -252,6 +256,7 @@ int main(int argc, char** argv)
 			log = ReadFile(kLog);
 			EXPECT(g_originalCalls.size() == 250, "original executed on every call (250/250)");
 			EXPECT(g_originalCalls == expectedCalls, "original received exactly the original arguments");
+			EXPECT(g_returnMismatches == 0, "the detour returned the original's result unchanged on every call");
 			EXPECT(Count(log, "CHIEF_DETECTED") == 1, "chief detected once (no log flooding)");
 			EXPECT(Count(log, "matchRaw=1 matchCitizen=0") == 1, "detection reports which pointer matched");
 			EXPECT(Count(log, "MISMATCH rawLeader") == 1, "raw vs citizen pointer mismatch reported once");

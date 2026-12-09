@@ -314,19 +314,21 @@ namespace
 // (mangled name ?ForwardWalkTree@@YAXMNPAX00000@Z): void __cdecl (float, double, 6 x void*).
 // 4th argument = the creature running the tree (in cSPCreatureCitizen::Update it is `this`).
 // -------------------------------------------------------------------------------------------------
-static_detour(ForwardWalkTree_detour, void(float, double, void*, void*, void*, void*, void*, void*)) {};
+// The return type is `int` on purpose: whatever the target returns in EAX is passed through unchanged. If the callee returns
+// nothing the value is simply ignored; if it returns a bool/int that some caller uses, that caller keeps working.
+static_detour(ForwardWalkTree_detour, int(float, double, void*, void*, void*, void*, void*, void*)) {};
 
 // ModAPI declares detour_pointer as Result(*)(Parameters...), i.e. the compiler's default calling convention.
 // This assertion fails to compile if the project is built with a non-cdecl default (/Gz, /Gr, /Gv).
 static_assert(std::is_same<ForwardWalkTree_detour::detour_pointer,
-	void(__cdecl*)(float, double, void*, void*, void*, void*, void*, void*)>::value,
+	int(__cdecl*)(float, double, void*, void*, void*, void*, void*, void*)>::value,
 	"ForwardWalkTree must be detoured with the __cdecl calling convention");
 
-void ForwardWalkTree_detour::DETOUR(float f, double t, void* a3, void* creature, void* a5, void* a6, void* a7, void* a8)
+int ForwardWalkTree_detour::DETOUR(float f, double t, void* a3, void* creature, void* a5, void* a6, void* a7, void* a8)
 {
 	ObserveSafely(creature);
-	// Prototype 0.1: the original function is ALWAYS executed, with the original arguments.
-	original_function(f, t, a3, creature, a5, a6, a7, a8);
+	// Prototype 0.1: the original function is ALWAYS executed, with the original arguments, and its result is returned as is.
+	return original_function(f, t, a3, creature, a5, a6, a7, a8);
 }
 
 // -------------------------------------------------------------------------------------------------

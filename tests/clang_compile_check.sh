@@ -62,9 +62,9 @@ sub('Simulator/cPlayer.h', 'ASSERT_SIZE(cSpacePlayerWarData, 0x40);', '/*mirror-
 sub('Simulator/cRaidEvent.h', 'ASSERT_SIZE(cRaidEvent, 0x250);', '/*mirror-only*/')
 # 6. the observer itself: clang needs the explicit member specialization; no x86 mingw SEH
 p = os.path.join(W, 'proj', 'ChiefObserver.cpp'); s = open(p).read()
-a = 'void ForwardWalkTree_detour::DETOUR('
+a = 'int ForwardWalkTree_detour::DETOUR('
 assert a in s
-s = s.replace(a, 'template<> void static_detour_<ForwardWalkTree_detour, void(float, double, void*, void*, void*, void*, void*, void*)>::detoured(')
+s = s.replace(a, 'template<> int static_detour_<ForwardWalkTree_detour, int(float, double, void*, void*, void*, void*, void*, void*)>::detoured(')
 open(p, 'w').write(s)
 PY
 
