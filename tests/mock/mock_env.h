@@ -76,6 +76,10 @@ inline DWORD GetModuleFileNameA(HMODULE, char* buf, DWORD size)
 }
 inline DWORD GetFileAttributesA(const char* path) { FILE* f = std::fopen(path, "rb"); if (!f) return INVALID_FILE_ATTRIBUTES; std::fclose(f); return 0; }
 inline DWORD GetTickCount() { return Win().tick; }
+typedef const char* LPCSTR;
+#define GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS 4
+#define GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT 2
+inline BOOL GetModuleHandleExA(DWORD, LPCSTR, HMODULE* out) { *out = nullptr; return 0; }   // harness: no module owns the address
 inline void OutputDebugStringA(const char*) {}
 inline void InitializeCriticalSection(CRITICAL_SECTION*) {}
 inline void EnterCriticalSection(CRITICAL_SECTION*) {}

@@ -185,3 +185,17 @@ Los desplazamientos no son constantes (+0x160, +0x170, −0xA0): no se pueden ex
 
 `hook_target=thunk_auto` aprovecha esto: busca ese patrón exacto de instrucciones en `Update`, exige que aparezca una sola
 vez y calcula el destino del `call`. En cualquier otro ejecutable el patrón no coincide y no se instala nada.
+
+## Hallazgos del log de `thunk_auto` (dos sesiones reales)
+
+- El hook se instala y la identificación funciona también desde `ForwardWalkTree`: `CHIEF_DETECTED` con los tres punteros iguales,
+  sin fallos durante unos 25 minutos. El cacique recibe ~30 llamadas por segundo; las demás criaturas (animales incluidos),
+  más de mil por segundo.
+- **La función ya estaba parcheada por otra DLL antes de este mod.** Los primeros bytes en la dirección de la llamada eran
+  `E9 xx xx xx xx` (un `jmp`), y el destino (`...02A0`) es el mismo en las dos sesiones, aunque la base del módulo cambió.
+  Detours sigue esos saltos, así que el hook quedó instalado sobre el destino del salto y no sobre la función original.
+  Desde esta versión el log incluye `TARGET_ALREADY_PATCHED` con el nombre de la DLL dueña del destino.
+- El resto del cuerpo de la función (visible en el log) es un reenviador: reordena sus 8 argumentos con `mov`/`push`, hace
+  `fstp qword`/`fld dword`/`fstp dword`, llama a `0xBC9160` (el intérprete `WalkTree` de este ejecutable) y retorna tras `add esp,24h`.
+- En la primera sesión el cacique recibió solo 122 llamadas en 67 s (lo normal son ~30 por segundo): la simulación
+  apenas avanzaba, como en la introducción de la fase. Eso encaja con "ninguno se movía" y no apunta al mod.

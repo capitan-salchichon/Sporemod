@@ -376,6 +376,28 @@ public:
 // -------------------------------------------------------------------------------------------------
 namespace
 {
+	// If the first bytes of `addr` are a jump, another DLL has already patched this function. Detours follows such jumps, so a
+	// detour attached here would land on the jump's destination instead of the original function: report where it goes.
+	void ReportExistingPatch(uintptr_t addr, const char* what)
+	{
+		const uint8_t* p = (const uint8_t*)addr;
+		uintptr_t dest = 0;
+		const char* kind = nullptr;
+		if (p[0] == 0xE9) { int32_t rel; std::memcpy(&rel, p + 1, 4); dest = addr + 5 + (intptr_t)rel; kind = "jmp rel32 (E9)"; }
+		else if (p[0] == 0xEB) { dest = addr + 2 + (intptr_t)(int8_t)p[1]; kind = "jmp rel8 (EB)"; }
+		else if (p[0] == 0xFF && p[1] == 0x25) { Log("TARGET_ALREADY_PATCHED (%s): starts with an indirect jump (FF 25); destination not resolved.", what); return; }
+		if (!kind) return;
+		char modName[MAX_PATH] = "(not inside any loaded module: allocated memory)";
+		unsigned modOffset = 0;
+		HMODULE hm = nullptr;
+		if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)dest, &hm) && hm) {
+			if (GetModuleFileNameA(hm, modName, MAX_PATH) == 0) std::strcpy(modName, "(unknown module)");
+			modOffset = (unsigned)(dest - (uintptr_t)hm);
+		}
+		Log("TARGET_ALREADY_PATCHED (%s): the function starts with %s -> %s in %s (+0x%X). Another DLL has hooked it before this mod.",
+			what, kind, tco::FormatPtr(dest).c_str(), modName, modOffset);
+	}
+
 	// Read-only: logs the first bytes of cCreatureCitizen::Update and looks, among the call instructions found in them,
 	// for a "forwarder" (run of `push [esp+x]` then call/jmp) that could be ForwardWalkTree. Nothing is executed or written.
 	void DumpUpdateAndScan(uintptr_t addr, const ImageInfo& img)
@@ -418,6 +440,7 @@ namespace
 		if (!(addr >= img.base && addr + probeLen <= img.base + img.size)) { Log("ABORT: that address is outside the main module image. No detour installed."); return; }
 		if (!IsReadableExecutable((const void*)addr, probeLen)) { Log("ABORT: that address is not readable executable memory. No detour installed."); return; }
 		Log("first bytes of cCreatureCitizen::Update (for the record): %s", tco::BytesToHex((const uint8_t*)addr, 16).c_str());
+		ReportExistingPatch(addr, "cCreatureCitizen::Update");
 		DumpUpdateAndScan(addr, img);
 
 		const LONG rc = CitizenUpdate_detour::attach((UINT)addr);
@@ -456,6 +479,7 @@ namespace
 			return;
 		}
 		Log("bytes at the call target (64): %s", tco::BytesToHex((const uint8_t*)target, 64).c_str());
+		ReportExistingPatch(target, "ForwardWalkTree");
 
 		const LONG rc = ForwardWalkTree_detour::attach((UINT)target);
 		if (rc != NO_ERROR) { Log("DetourAttach FAILED (error %ld). No detour installed.", (long)rc); return; }

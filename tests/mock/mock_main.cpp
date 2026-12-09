@@ -141,6 +141,7 @@ int main(int argc, char** argv)
 			int32_t rel = (int32_t)(0x1500 - (0x1000 + 0x1BB + 5));        // make the call land inside the fake image
 			std::memcpy(Win().image + 0x1000 + 0x1BB + 1, &rel, 4);
 		}
+		if (!nomatch) { Win().image[0x1500] = 0xE9; int32_t rel = 0x2000; std::memcpy(Win().image + 0x1501, &rel, 4); }   // someone already patched the callee
 		WriteIni("hook_target=thunk_auto\n");
 		ChiefObserver::Attach(nullptr);
 		std::string log = ReadFile(kLog);
@@ -151,6 +152,8 @@ int main(int argc, char** argv)
 			EXPECT(CitizenUpdate_detour::attached_address == 0, "the Update detour is NOT attached in this mode");
 			EXPECT(Count(log, "bytes at the call target (64):") == 1, "callee bytes recorded in the log");
 			EXPECT(Count(log, "DetourAttach OK on ForwardWalkTree (located from the call site") == 1, "attach logged");
+			EXPECT(Count(log, "TARGET_ALREADY_PATCHED (ForwardWalkTree): the function starts with jmp rel32 (E9)") == 1, "an existing jump at the target is reported");
+			EXPECT(Count(log, "TARGET_ALREADY_PATCHED (cCreatureCitizen::Update)") == 0, "no false report for an unpatched function");
 		} else {
 			EXPECT(Count(log, "found 0 time(s)") == 1, "no match reported");
 			EXPECT(Det::attached_address == 0 && CitizenUpdate_detour::attached_address == 0, "nothing attached when the pattern does not match");
